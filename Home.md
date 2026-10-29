@@ -33,6 +33,11 @@ Your repository stays public, and this week's gate, script and cron job keep run
 
 ## Before You Begin
 
+> **How to run the command blocks in this lab.** Paste each block into the terminal in VS Code, not into an editor tab or the New File box. Each line should run on its own and print its own output. Two things go wrong often:
+>
+> - A command prints a screen of help text, or an error that names the next command, such as `git branch --show-current git log`. Your lines were joined into one. Run them again one at a time.
+> - A command keeps running until you press `Ctrl+C`, such as `tail -f` or anything with `--watch`. Stop it with `Ctrl+C` before you run the next block.
+
 Pick up where Week 7 left off. SSH or reconnect through VS Code, then confirm the stack and the delivery loop are running:
 
 ```
@@ -337,6 +342,15 @@ resource "kubernetes_network_policy_v1" "db_from_web_only" {
 EOF
 ```
 
+Check that the file landed in the right place. You should still be inside `week-5/`:
+
+```
+ls network.tf
+grep -c 'db_from_web_only' network.tf
+```
+
+It should print `network.tf` and then `1`. If the first line says `No such file or directory`, or the count is `0`, the command was pasted somewhere other than the terminal, or only part of it arrived. Look in VS Code's file list for a stray file with `cat` in its name, delete it, and paste the block into the terminal again.
+
 ### Step 5: Read the plan
 
 ```
@@ -573,6 +587,8 @@ gh pr list --state merged --limit 1 --json headRefName,state --jq '.[0] | "\(.he
 
 The last command should print `harden-workload MERGED`. If it prints something else, or the merge command printed an error, stop here. Run `gh pr checks harden-workload`, look for a check that is still running or failing, and merge again.
 
+> **⚠️ If the log only says `up to date` after three or four minutes,** the hardening change has not reached `master`. Run `gh pr list --state open`. If `harden-workload` is listed, run the merge command above again. If the log says `SKIPPED` instead, run `git status` and `git branch --show-current`. Modified files, or any branch other than `master`, stop the deploy before it reaches the plan.
+
 Now watch the deploy:
 
 ```
@@ -700,7 +716,7 @@ Break two layers on purpose. Attack 1 is supposed to be refused by GitHub, and A
 
 ### Before you start
 
-Part 6 should have left you on `master` with the deploy finished. Check four things:
+Part 6 should have left you on `master` with the deploy finished. Check these five things:
 
 ```
 cd ~/inet4031-<your-username>
@@ -709,11 +725,18 @@ git status
 grep -c 'destroys=' week-7/deploy.sh
 gh api repos/{owner}/{repo}/rulesets --jq '.[] | "\(.name) \(.enforcement)"'
 kubectl get pvc
+gh pr list --state open
 ```
 
-You should see a clean working tree, then `1`, then `protect-master active`, then `db-data` `Bound`. Note the `AGE` of `db-data`, because you will compare it at the end of Attack 2.
+You should see no modified files (an untracked `week-8/` folder is fine, because `ruleset.json` is not committed yet), then `1`, then `protect-master active`, then `db-data` `Bound`, then no open pull requests. Note the `AGE` of `db-data`, because you will compare it at the end of Attack 2.
 
-Two of those checks protect you. If the ruleset is missing, Attack 1's bad change could actually merge. If the `grep` prints `0`, your deploy script is still the Week 7 version, which applies everything it is given, and Attack 2 would delete your database volume. Do not go on until all four look right. If the `grep` printed `0`, redo Part 5 and ship the change in a pull request first.
+Three of those checks protect you:
+
+- If the ruleset is missing, Attack 1's bad change could actually merge.
+- If the `grep` prints `0`, your deploy script is still the Week 7 version, which applies everything it is given, and Attack 2 would delete your database volume.
+- If a pull request from Part 6 is still open, it never merged, and nothing after it will behave the way this wiki says.
+
+Two more things stop the deploy before it reaches the plan. If `git status` lists modified files, the log will say `SKIPPED: tracked files have uncommitted changes` and never `BLOCKED`. Run `git diff` to see what changed, and `git restore <file>` to discard it. Close any editor tab that shows an unsaved file. Do not go on until everything looks right. If the `grep` printed `0`, redo Part 5 and ship the change in a pull request first.
 
 ### Attack 1: The pull request
 
@@ -788,6 +811,8 @@ gh pr checks rename-volume --watch
 
 Every check should pass, because the change is valid. That is the point of this attack: only your deploy script can see that this change is dangerous.
 
+Stop here for a moment. The pull request is still open, and nothing has reached your deploy. Step 3 is the step that sends it, so do not skip ahead.
+
 **Step 3: Merge it, and confirm that it merged.**
 
 ```
@@ -805,6 +830,8 @@ tail -f ~/deploy.log
 ```
 
 You should see, in order: `new commit`; a few `WAITING` lines while the gate runs, which takes about a minute because of the scan; `the gate passed`; `deploying`; `step 1 of 3: tofu plan in week-5` with a `Plan:` line; and then `BLOCKED: this plan would delete or replace 1 resource(s)`. There is no `step 2 of 3` line after it. The log prints the whole plan before it says `BLOCKED`, so expect a screen of text, and the `BLOCKED` line comes last. The same `BLOCKED` line will repeat every two minutes until Part 8 undoes the change. Press `Ctrl+C`.
+
+> **⚠️ If the log only says `up to date` after three or four minutes,** the rename has not reached `master`, so there is nothing for the deploy to block. Run `gh pr list --state open`. If `rename-volume` is listed, the merge from Step 3 did not happen, so run it again. If the log says `SKIPPED` instead, run `git status` and `git branch --show-current`. Modified files, or any branch other than `master`, stop the deploy before it reaches the plan.
 
 > **⚠️ If you see `step 2 of 3` instead of `BLOCKED`,** press `Ctrl+C` and tell your TA/professor straight away. It means the deploy applied the rename.
 
@@ -861,7 +888,7 @@ git log --oneline -2
 
 `git log` should show a commit that begins `Revert "Merge pull request`.
 
-> **⚠️ If `~/deploy.log` later says `SKIPPED: this folder has commits that are not on origin/master`,** a commit landed on your local `master` instead of on a branch, and the ruleset kept it from reaching GitHub. Run `git log --oneline origin/master..master` to see it, then ask your TA/professor before running `git reset --hard origin/master`, which throws it away.
+> **⚠️ If `~/deploy.log` later says `SKIPPED: this folder has commits that are not on origin/master`,** a commit landed on your local `master` instead of on a branch, and the ruleset kept it from reaching GitHub. Run `git log --oneline origin/master..master` to see it, then ask your TA/professor before going further. The fix is to save that commit on a backup branch with `git branch backup-local-master master`, and then run `git reset --hard origin/master`, which puts `master` back in line with GitHub.
 
 Now create `week-8/README.md`:
 
